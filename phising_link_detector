@@ -1,0 +1,529 @@
+
+import tkinter as tk
+from tkinter import ttk, messagebox
+import re
+import ipaddress
+import sqlite3
+from urllib.parse import urlparse
+from datetime import datetime
+
+# Connect to the SQLite database
+conn = sqlite3.connect("url_history.db")
+cursor = conn.cursor()
+
+# Create the history table if it does not exist
+cursor.execute("""
+CREATE TABLE IF NOT EXISTS history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    url TEXT,
+    result TEXT,
+    reason TEXT,
+    date TEXT,
+    time TEXT
+)
+""")
+
+# Get the existing database columns
+cursor.execute("PRAGMA table_info(history)")
+existing_columns = [column[1] for column in cursor.fetchall()]
+
+# Add the reason column if it is missing
+if "reason" not in existing_columns:
+    cursor.execute("ALTER TABLE history ADD COLUMN reason TEXT")
+
+# Add the date column if it is missing
+if "date" not in existing_columns:
+    cursor.execute("ALTER TABLE history ADD COLUMN date TEXT")
+
+# Add the time column if it is missing
+if "time" not in existing_columns:
+    cursor.execute("ALTER TABLE history ADD COLUMN time TEXT")
+
+# Save database changes
+conn.commit()
+
+# Define the application background colour
+BG = "#030803"
+
+# Define the card background colour
+CARD = "#0A160D"
+
+# Define the neon green highlight colour
+CYAN = "#39FF14"
+
+# Define the text colour
+WHITE = "#D8FFD8"
+
+# Define the green result colour
+GREEN = "#00FF66"
+
+# Define the red warning colour
+RED = "#FF3333"
+
+# Define the yellow warning colour
+YELLOW = "#FFB000"
+
+# Create the main application window
+root = tk.Tk()
+
+# Set the application title
+root.title("Phishing Link Detector - Hacker Edition")
+
+# Set the main window background
+root.configure(bg=BG)
+
+# Try to maximize the application window
+try:
+    root.state("zoomed")
+
+# Set the default window size if maximizing fails
+except tk.TclError:
+    root.geometry("1000x650")
+
+# Set the minimum window size
+root.minsize(800, 550)
+
+# Function to save URL scanning history
+def save_history(url, result, reason):
+    try:
+        # Get the current date and time
+        now = datetime.now()
+
+        # Insert scanning information into the database
+        cursor.execute("""
+            INSERT INTO history (url, result, reason, date, time)
+            VALUES (?, ?, ?, ?, ?)
+        """, (
+            url,
+            result,
+            reason,
+            now.strftime("%d-%m-%Y"),
+            now.strftime("%I:%M:%S %p")
+        ))
+
+        # Save the database record
+        conn.commit()
+
+    # Handle database errors
+    except sqlite3.Error as e:
+        messagebox.showerror("Database Error", str(e))
+
+# Function to check the entered URL
+def check_url():
+    # Get the URL from the input field
+    url = url_entry.get().strip()
+
+    # Check if the input field is empty
+    if not url:
+        result_label.config(text="Please enter a URL!", fg=YELLOW)
+        return
+
+    # Add HTTPS if the URL has no protocol
+    if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", url):
+        url = "https://" + url
+
+    try:
+        # Parse the entered URL
+        parsed_url = urlparse(url)
+
+        # Extract the website domain
+        domain = parsed_url.hostname
+
+        # Validate the domain and protocol
+        if not domain or parsed_url.scheme not in ("http", "https"):
+            raise ValueError
+
+        # Convert the domain into lowercase
+        domain = domain.lower()
+
+        # Create a list for suspicious reasons
+        reasons = []
+
+        # Check whether the website uses HTTPS
+        if parsed_url.scheme != "https":
+            reasons.append("Website is not using HTTPS")
+
+        # Check for unusually long URLs
+        if len(url) > 100:
+            reasons.append("Unusually long URL")
+
+        # Check whether the domain is an IP address
+        try:
+            ipaddress.ip_address(domain)
+            reasons.append("IP address used instead of domain")
+
+        # Ignore the error if the domain is not an IP address
+        except ValueError:
+            pass
+
+        # Check for the @ symbol
+        if "@" in url:
+            reasons.append("Contains @ symbol")
+
+        # Check for multiple hyphens in the domain
+        if domain.count("-") >= 2:
+            reasons.append("Multiple hyphens in domain")
+
+        # Check whether the domain is unusually long
+        if len(domain) > 40:
+            reasons.append("Unusually long domain")
+
+        # Check for too many subdomains
+        if domain.count(".") >= 4:
+            reasons.append("Too many subdomains")
+
+        # List of suspicious keywords
+        suspicious_words = [
+            "login", "verify", "password", "bank",
+            "free", "gift", "update", "secure"
+        ]
+
+        # Search for suspicious keywords in the URL
+        if any(word in url.lower() for word in suspicious_words):
+            reasons.append("Contains suspicious keywords")
+
+        # Display the suspicious result
+        if reasons:
+            result = "Suspicious URL"
+            color = RED
+            reason_text = ", ".join(reasons)
+
+        # Display the result when no warning signs are found
+        else:
+            result = "No suspicious URL detected"
+            color = GREEN
+            reason_text = "No basic warning signs detected"
+
+        # Display the scanning result
+        result_label.config(text=result, fg=color)
+
+        # Display the reasons for the result
+        reason_label.config(text=reason_text, fg=WHITE)
+
+        # Save the scanning result in history
+        save_history(url, result, reason_text)
+
+    # Handle invalid URL errors
+    except ValueError:
+        result_label.config(text="Invalid URL!", fg=YELLOW)
+        reason_label.config(
+            text="Please enter a valid web address.",
+            fg=WHITE
+        )
+
+# Function to clear the input field and results
+def clear_url():
+    url_entry.delete(0, tk.END)
+    result_label.config(text="")
+    reason_label.config(text="")
+
+# Function to open the URL testing history
+def view_history():
+    # Create the history window
+    history_window = tk.Toplevel(root)
+    history_window.title("URL Testing History")
+    history_window.geometry("1000x550")
+    history_window.configure(bg=BG)
+
+    tk.Label(
+        history_window,
+        text="URL TESTING HISTORY",
+        font=("Consolas", 20, "bold"),
+        bg=BG,
+        fg=CYAN
+    ).pack(pady=15)
+
+    # Create the frame for the history table
+    frame = tk.Frame(history_window, bg=BG)
+    frame.pack(fill="both", expand=True, padx=20, pady=10)
+
+    # Define the history table columns
+    columns = ("ID", "URL", "Result", "Reason", "Date", "Time")
+
+    # Create the history table
+    table = ttk.Treeview(
+        frame,
+        columns=columns,
+        show="headings"
+    )
+
+    # Create the vertical scrollbar
+    scrollbar_y = ttk.Scrollbar(
+        frame,
+        orient="vertical",
+        command=table.yview
+    )
+
+    # Create the horizontal scrollbar
+    scrollbar_x = ttk.Scrollbar(
+        frame,
+        orient="horizontal",
+        command=table.xview
+    )
+
+    # Connect scrollbars with the table
+    table.configure(
+        yscrollcommand=scrollbar_y.set,
+        xscrollcommand=scrollbar_x.set
+    )
+
+    # Set the headings for all table columns
+    for col in columns:
+        table.heading(col, text=col)
+
+    # Set the width and alignment of table columns
+    table.column("ID", width=50, anchor="center")
+    table.column("URL", width=250)
+    table.column("Result", width=180)
+    table.column("Reason", width=250)
+    table.column("Date", width=110, anchor="center")
+    table.column("Time", width=120, anchor="center")
+
+    # Configure the table appearance
+    style = ttk.Style()
+    style.theme_use("clam")
+    style.configure(
+        "Treeview",
+        background=CARD,
+        foreground=WHITE,
+        fieldbackground=CARD,
+        rowheight=30
+    )
+    style.configure(
+        "Treeview.Heading",
+        background=CYAN,
+        foreground=BG,
+        font=("Consolas", 10, "bold")
+    )
+    style.map(
+        "Treeview",
+        background=[("selected", "#174D25")],
+        foreground=[("selected", WHITE)]
+    )
+
+    # Display the table and scrollbars
+    table.pack(side="top", fill="both", expand=True)
+    scrollbar_y.pack(side="right", fill="y")
+    scrollbar_x.pack(side="bottom", fill="x")
+
+    # Function to load saved history records
+    def load_history():
+        # Clear the existing table records
+        for item in table.get_children():
+            table.delete(item)
+
+        try:
+            # Retrieve all saved scanning records
+            cursor.execute("""
+                SELECT id, url, result, reason, date, time
+                FROM history
+                ORDER BY id DESC
+            """)
+
+            # Fetch all database records
+            records = cursor.fetchall()
+
+            # Insert records into the history table
+            for record in records:
+                table.insert("", "end", values=record)
+
+            # Show a message if no records exist
+            if not records:
+                messagebox.showinfo(
+                    "History",
+                    "No scanned URLs found. Scan a URL first."
+                )
+
+        # Handle database loading errors
+        except sqlite3.Error as e:
+            messagebox.showerror("Database Error", str(e))
+
+    # Function to delete all history records
+    def delete_history():
+        # Ask the user before deleting history
+        confirm = messagebox.askyesno(
+            "Confirm",
+            "Are you sure you want to delete all history?"
+        )
+
+        # Delete records if the user confirms
+        if confirm:
+            try:
+                cursor.execute("DELETE FROM history")
+                conn.commit()
+
+                # Refresh the history table
+                load_history()
+
+                # Display the success message
+                messagebox.showinfo(
+                    "Success",
+                    "History cleared successfully!"
+                )
+
+            # Handle database deletion errors
+            except sqlite3.Error as e:
+                messagebox.showerror("Database Error", str(e))
+
+    # Load saved history when the window opens
+    load_history()
+
+    # Create the clear history button
+    tk.Button(
+        history_window,
+        text="CLEAR HISTORY",
+        command=delete_history,
+        bg=RED,
+        fg=WHITE,
+        font=("Consolas", 11, "bold"),
+        relief="flat",
+        padx=20,
+        pady=10
+    ).pack(pady=12)
+
+# Function to close the application safely
+def close_app():
+    conn.close()
+    root.destroy()
+
+# Handle the application close button
+root.protocol("WM_DELETE_WINDOW", close_app)
+
+# Create the main application frame
+main_frame = tk.Frame(root, bg=BG)
+main_frame.pack(expand=True, fill="both")
+
+# Display the cyber security heading
+tk.Label(
+    main_frame,
+    text=">>> CYBER SECURITY TOOL <<<",
+    font=("Consolas", 12, "bold"),
+    bg=BG,
+    fg=CYAN
+).pack(pady=(35, 5))
+
+# Display the project name
+tk.Label(
+    main_frame,
+    text="PHISHING LINK DETECTOR",
+    font=("Consolas", 27, "bold"),
+    bg=BG,
+    fg=WHITE
+).pack(pady=10)
+
+# Display a short project description
+tk.Label(
+    main_frame,
+    text="Check URLs for basic suspicious signs",
+    font=("Consolas", 12),
+    bg=BG,
+    fg=GREEN
+).pack(pady=5)
+
+# Create the main input card
+card = tk.Frame(
+    main_frame,
+    bg=CARD,
+    padx=35,
+    pady=30,
+    highlightbackground=GREEN,
+    highlightthickness=1
+)
+card.pack(pady=25, padx=30)
+
+# Display the URL input heading
+tk.Label(
+    card,
+    text="ENTER WEBSITE URL",
+    font=("Consolas", 13, "bold"),
+    bg=CARD,
+    fg=WHITE
+).pack(anchor="w", pady=8)
+
+# Create the URL input field
+url_entry = tk.Entry(
+    card,
+    font=("Consolas", 14),
+    width=48,
+    bg="#010401",
+    fg=GREEN,
+    insertbackground=GREEN,
+    relief="flat",
+    highlightbackground=CYAN,
+    highlightthickness=1
+)
+url_entry.pack(pady=10, ipady=12)
+
+# Create a frame for application buttons
+button_frame = tk.Frame(card, bg=CARD)
+button_frame.pack(pady=15)
+
+# Create the URL checking button
+tk.Button(
+    button_frame,
+    text="CHECK URL",
+    command=check_url,
+    bg=GREEN,
+    fg=BG,
+    font=("Consolas", 11, "bold"),
+    relief="flat",
+    padx=22,
+    pady=10
+).pack(side="left", padx=7)
+
+# Create the clear input button
+tk.Button(
+    button_frame,
+    text="CLEAR",
+    command=clear_url,
+    bg="#263B29",
+    fg=WHITE,
+    font=("Consolas", 11, "bold"),
+    relief="flat",
+    padx=22,
+    pady=10
+).pack(side="left", padx=7)
+
+# Create the history viewing button
+tk.Button(
+    button_frame,
+    text="VIEW HISTORY",
+    command=view_history,
+    bg="#174D25",
+    fg=WHITE,
+    font=("Consolas", 11, "bold"),
+    relief="flat",
+    padx=22,
+    pady=10
+).pack(side="left", padx=7)
+
+# Create the label for displaying scanning results
+result_label = tk.Label(
+    card,
+    text="",
+    font=("Consolas", 17, "bold"),
+    bg=CARD
+)
+result_label.pack(pady=(15, 5))
+
+# Create the label for displaying warning reasons
+reason_label = tk.Label(
+    card,
+    text="",
+    font=("Consolas", 10),
+    bg=CARD,
+    wraplength=550
+)
+reason_label.pack(pady=5)
+
+# Display the project footer
+tk.Label(
+    main_frame,
+    text=">>> PROGRAMMING FUNDAMENTALS PROJECT <<<",
+    font=("Consolas", 10),
+    bg=BG,
+    fg=GREEN
+).pack(pady=10)
+
+# Start the Tkinter application
+root.mainloop()
